@@ -18,7 +18,7 @@ namespace PostApiService.Services
         private readonly ISnippetGeneratorService _snippetGenerator;
 
         public PublicPostService(IPostRepository postRepository,
-            IPublicCategoryService catService,            
+            IPublicCategoryService catService,
             ISnippetGeneratorService snippetGenerator)
         {
             _postRepository = postRepository;
@@ -150,34 +150,38 @@ namespace PostApiService.Services
                 ct);
 
             return Success<object>(result);
-        }
+        }        
 
         /// <summary>
         /// Retrieves the details of a specific active post based on its slug and category slug.
-        /// </summary>       
-        public async Task<Result<PostDetailsDto>> GetPostBySlugAsync(PostRequestBySlug dto, CancellationToken ct = default)
+        /// </summary>
+        public async Task<Result<PostDetailsDto>> GetPostBySlugAsync(
+            PostRequestBySlug dto,
+            CancellationToken ct = default)
         {
             var cleanSlug = dto.Slug.StripHtml().Trim().ToLowerInvariant();
             var cleanCategory = dto.Category.StripHtml().Trim().ToLowerInvariant();
 
             if (string.IsNullOrWhiteSpace(cleanSlug) || string.IsNullOrWhiteSpace(cleanCategory))
             {
-                return Invalid<PostDetailsDto>(PostM.Errors.SlugAndCategoryRequired,
+                return Invalid<PostDetailsDto>(
+                    PostM.Errors.SlugAndCategoryRequired,
                     PostM.Errors.SlugAndCategoryRequiredCode);
             }
 
-            var postDto = await _postRepository
-                .GetPublicFilteredPosts(null, onlyActive: true, categorySlug: cleanCategory)
-                .Where(p => p.Slug == cleanSlug && p.Category.Slug == cleanCategory)
-                .ToDetailsDtoExpression()
-                .FirstOrDefaultAsync(ct);
+            var postDto = await _postRepository.GetPostDetailsBySlugAsync(
+                cleanSlug,
+                cleanCategory,
+                onlyActive: true,
+                ct);
 
             if (postDto == null)
             {
                 Log.Warning(Posts.NotFoundByPath, cleanSlug, cleanCategory);
 
-                return NotFound<PostDetailsDto>
-                    (PostM.Errors.PostNotFoundByPath, PostM.Errors.PostNotFoundByPathCode);
+                return NotFound<PostDetailsDto>(
+                    PostM.Errors.PostNotFoundByPath,
+                    PostM.Errors.PostNotFoundByPathCode);
             }
 
             return Success(postDto);

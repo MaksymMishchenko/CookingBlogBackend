@@ -1,4 +1,6 @@
-﻿namespace PostApiService.Repositories
+﻿using PostApiService.Models.Dto.Response;
+
+namespace PostApiService.Repositories
 {
     public interface IPostRepository : IRepository<Post>
     {
@@ -9,5 +11,11 @@
         Task<bool> IsPostActiveAsync(int postId, CancellationToken ct);
 
         Task<Post?> GetByIdWithAuthorsAsync(int id, CancellationToken ct = default);
+
+        Task<PostDetailsDto?> GetPostDetailsBySlugAsync(
+            string slug,
+            string categorySlug,
+            bool onlyActive = true,
+            CancellationToken ct = default);
     }
 }

@@ -152,15 +152,70 @@ namespace PostApiService.Tests.UnitTests
             Assert.Equal(PostM.Errors.CategoryNotFoundCode, result.ErrorCode);
         }
 
+        //[Theory]
+        //[InlineData("valid-category", "<h1></h1>")]
+        //[InlineData("   ", "valid-slug")]
+        //[InlineData("  ", "  ")]
+        //public async Task GetPostBySlugAsync_ShouldReturnInvalid_WhenInputsAreEmptyAfterHtmlStriping(string category, string slug)
+        //{
+        //    // Act
+        //    var dto = new PostRequestBySlug { Category = category, Slug = slug };
+
+        //    var result = await _postService.GetPostBySlugAsync(dto);
+
+        //    // Assert
+        //    Assert.False(result.IsSuccess);
+        //    Assert.Equal(ResultStatus.Invalid, result.Status);
+        //    Assert.Equal(PostM.Errors.SlugAndCategoryRequired, result.Message);
+        //    Assert.Equal(PostM.Errors.SlugAndCategoryRequiredCode, result.ErrorCode);
+
+        //    _mockRepository.DidNotReceive().GetPublicFilteredPosts(null, true, category);
+        //}
+
+        //[Fact]
+        //public async Task GetPostBySlugAsync_ShouldReturnNotFound_WhenPostDoesNotExistOrIsInactive()
+        //{
+        //    // Arrange
+        //    var dto = new PostRequestBySlug { Category = "any-category", Slug = "unknown-slug" };
+        //    var ct = CancellationToken.None;
+
+        //    var emptyData = new List<Post>().AsQueryable().BuildMock();
+        //    _mockRepository.GetPublicFilteredPosts(
+        //        Arg.Any<string>(),
+        //        Arg.Is(true),
+        //        Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
+        //    )
+        //    .Returns(emptyData);
+
+        //    // Act
+        //    var result = await _postService.GetPostBySlugAsync(dto, ct);
+
+        //    // Assert
+        //    Assert.False(result.IsSuccess);
+        //    Assert.Equal(ResultStatus.NotFound, result.Status);
+        //    Assert.Equal(PostM.Errors.PostNotFoundByPath, result.Message);
+        //    Assert.Equal(PostM.Errors.PostNotFoundByPathCode, result.ErrorCode);
+
+        //    _mockRepository.Received(1).GetPublicFilteredPosts(
+        //        Arg.Any<string>(),
+        //        Arg.Is(true),
+        //        Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
+        //    );
+        //}
+        //
         [Theory]
         [InlineData("valid-category", "<h1></h1>")]
         [InlineData("   ", "valid-slug")]
+        [InlineData("valid-category", "   ")]
         [InlineData("  ", "  ")]
-        public async Task GetPostBySlugAsync_ShouldReturnInvalid_WhenInputsAreEmptyAfterHtmlStriping(string category, string slug)
+        public async Task GetPostBySlugAsync_ShouldReturnInvalid_WhenSlugOrCategoryIsEmptyAfterCleaning(
+            string category,
+            string slug)
         {
-            // Act
+            // Arrange
             var dto = new PostRequestBySlug { Category = category, Slug = slug };
 
+            // Act
             var result = await _postService.GetPostBySlugAsync(dto);
 
             // Assert
@@ -169,26 +224,29 @@ namespace PostApiService.Tests.UnitTests
             Assert.Equal(PostM.Errors.SlugAndCategoryRequired, result.Message);
             Assert.Equal(PostM.Errors.SlugAndCategoryRequiredCode, result.ErrorCode);
 
-            _mockRepository.DidNotReceive().GetPublicFilteredPosts(null, true, category);
+            await _mockRepository.DidNotReceive().GetPostDetailsBySlugAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<bool>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
-        public async Task GetPostBySlugAsync_ShouldReturnNotFound_WhenPostDoesNotExistOrIsInactive()
+        public async Task GetPostBySlugAsync_ShouldReturnNotFound_WhenRepositoryReturnsNull()
         {
             // Arrange
-            var dto = new PostRequestBySlug { Category = "any-category", Slug = "unknown-slug" };
-            var ct = CancellationToken.None;
+            var dto = new PostRequestBySlug { Category = "desserts", Slug = "missing-post" };
+            using var cts = new CancellationTokenSource();
 
-            var emptyData = new List<Post>().AsQueryable().BuildMock();
-            _mockRepository.GetPublicFilteredPosts(
-                Arg.Any<string>(),
-                Arg.Is(true),
-                Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
-            )
-            .Returns(emptyData);
+            _mockRepository.GetPostDetailsBySlugAsync(
+                    "missing-post",
+                    "desserts",
+                    true,
+                    cts.Token)
+                .Returns((PostDetailsDto?)null);
 
             // Act
-            var result = await _postService.GetPostBySlugAsync(dto, ct);
+            var result = await _postService.GetPostBySlugAsync(dto, cts.Token);
 
             // Assert
             Assert.False(result.IsSuccess);
@@ -196,93 +254,65 @@ namespace PostApiService.Tests.UnitTests
             Assert.Equal(PostM.Errors.PostNotFoundByPath, result.Message);
             Assert.Equal(PostM.Errors.PostNotFoundByPathCode, result.ErrorCode);
 
-            _mockRepository.Received(1).GetPublicFilteredPosts(
-                Arg.Any<string>(),
-                Arg.Is(true),
-                Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
-            );
+            await _mockRepository.Received(1).GetPostDetailsBySlugAsync(
+                "missing-post",
+                "desserts",
+                true,
+                cts.Token);
         }
 
         [Fact]
-        public async Task GetActivePostBySlugAsync_ShouldReturnNotFound_WhenCategoryMismatch()
+        public async Task GetPostBySlugAsync_ShouldNormalizeInputsAndReturnSuccess_WhenPostExists()
         {
             // Arrange
-            var categoryPasta = new Category { Name = "Pasta", Slug = "pasta" };
-
-            var requestDto = new PostRequestBySlug
+            var dto = new PostRequestBySlug
             {
-                Category = "desserts",
-                Slug = "carbonara"
+                Category = "  <b>PASTA</b>  ",
+                Slug = "  Classic-Carbonara<br/>  "
             };
 
-            var testPosts = new List<Post>
-            {
-                new Post
-                {
-                    Slug = "carbonara",
-                    Category = categoryPasta,
-                    IsActive = true
-                }
-            }.AsQueryable().BuildMock();
+            var expectedDto = new PostDetailsDto(
+                Id: 42,
+                Title: "Classic Carbonara",
+                Description: "Creamy Roman classic",
+                Content: "<p>Steps...</p>",
+                PreviewImageUrl: "https://example.com/carbonara.jpg",
+                PreviewImageAlt: "Carbonara",
+                Author: "Chef",
+                Slug: "classic-carbonara",
+                MetaTitle: "Classic Carbonara",
+                MetaDescription: "Creamy Roman classic",
+                Category: "Pasta",
+                CategorySlug: "pasta",
+                CreatedAt: new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc),
+                UpdatedAt: null,
+                CommentCount: 3
+            );
 
-            _mockRepository.GetPublicFilteredPosts(null, true, requestDto.Category).Returns(testPosts);
-
-            // Act            
-            var result = await _postService.GetPostBySlugAsync(requestDto);
-
-            // Assert
-            Assert.False(result.IsSuccess);
-            Assert.Equal(ResultStatus.NotFound, result.Status);
-            Assert.Equal(PostM.Errors.PostNotFoundByPath, result.Message);
-
-            _mockRepository.Received(1).GetPublicFilteredPosts(null, true, requestDto.Category);
-        }
-
-        [Fact]
-        public async Task GetActivePostBySlugAsync_ShouldReturnPost_WhenCategoryAndSlugAreCorrectAndPostIsActive()
-        {
-            // Arrange
-            const string expectedSlug = "classic-carbonara";
-            const string expectedCategory = "pasta";
-
-            var requestDto = TestDataHelper.CreatePostRequest("  PASTA  ", "Classic-Carbonara");
-
-            var pastaCategory = new Category { Id = 1, Slug = expectedCategory, Name = "Italian Pasta" };
-            
-            var recipePost = TestDataHelper.GetSinglePostWithCategoryId(pastaCategory.Id);
-            recipePost.Slug = expectedSlug;
-            recipePost.Category = pastaCategory;
-            recipePost.Title = "Classic Carbonara with Guanciale";
-            recipePost.IsActive = true;
-
-            var mockData = new List<Post> { recipePost }.AsQueryable().BuildMock();
-            _mockRepository.GetPublicFilteredPosts(
-                Arg.Any<string>(),
-                Arg.Is(true),
-                Arg.Is<string>(s => s.Trim().ToLowerInvariant() == expectedCategory)
-            )
-            .Returns(mockData);
+            _mockRepository.GetPostDetailsBySlugAsync(
+                    "classic-carbonara",
+                    "pasta",
+                    true,
+                    Arg.Any<CancellationToken>())
+                .Returns(expectedDto);
 
             // Act
-            var result = await _postService.GetPostBySlugAsync(requestDto);
+            var result = await _postService.GetPostBySlugAsync(dto);
 
             // Assert
             Assert.True(result.IsSuccess);
             Assert.Equal(ResultStatus.Success, result.Status);
             Assert.NotNull(result.Value);
+            Assert.Equal(42, result.Value!.Id);
+            Assert.Equal("classic-carbonara", result.Value.Slug);
+            Assert.Equal("pasta", result.Value.CategorySlug);
+            Assert.Equal(3, result.Value.CommentCount);
 
-            var dto = result.Value!;
-            Assert.Equal(expectedSlug, dto.Slug);
-            Assert.Equal(expectedCategory, dto.CategorySlug);
-            Assert.Contains("Carbonara", dto.Title);
-            Assert.NotNull(dto.PreviewImageUrl);
-            Assert.NotNull(dto.PreviewImageAlt);
-
-            _mockRepository.Received(1).GetPublicFilteredPosts(
-                Arg.Any<string>(),
-                Arg.Is(true),
-                Arg.Is<string>(s => s.Trim().ToLowerInvariant() == expectedCategory)
-            );
+            await _mockRepository.Received(1).GetPostDetailsBySlugAsync(
+                "classic-carbonara",
+                "pasta",
+                true,
+                Arg.Any<CancellationToken>());
         }
     }
 }

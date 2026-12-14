@@ -1,4 +1,7 @@
-﻿namespace PostApiService.Repositories
+﻿using PostApiService.Helper;
+using PostApiService.Models.Dto.Response;
+
+namespace PostApiService.Repositories
 {
     public class PostRepository : Repository<Post>, IPostRepository
     {
@@ -32,6 +35,7 @@
 
             return query.OrderByDescending(p => p.CreatedAt);
         }
+
         public IQueryable<Post> GetAdminFilteredAndSortedPosts
             (string? search, bool? onlyActive, int? categoryId, string? sortBy, string? sortDirection, string? authorId)
         {
@@ -63,8 +67,27 @@
         public async Task<Post?> GetByIdWithAuthorsAsync(int id, CancellationToken ct = default)
         {
             return await _dbSet
-                .Include(p => p.Author)                
+                .Include(p => p.Author)
                 .FirstOrDefaultAsync(p => p.Id == id, ct);
         }
+
+        public async Task<PostDetailsDto?> GetPostDetailsBySlugAsync(
+            string slug,
+            string categorySlug,
+            bool onlyActive = true,
+            CancellationToken ct = default)
+        {
+            var query = _dbSet.AsNoTracking();
+
+            if (onlyActive)
+            {
+                query = query.Where(p => p.IsActive);
+            }
+
+            return await query
+                .Where(p => p.Slug == slug && p.Category.Slug == categorySlug)
+                .ToDetailsDtoExpression()
+                .FirstOrDefaultAsync(ct);
+        }        
     }
 }
