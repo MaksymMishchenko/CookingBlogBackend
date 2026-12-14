@@ -34,10 +34,12 @@ namespace PostApiService.Services
             var activePost = await _postRepository.IsPostActiveAsync(postId, ct);
             if (!activePost)
             {
-                return NotFound<CommentScrollResponse<CommentDto>>(PostM.Errors.PostNotFound, PostM.Errors.PostNotFoundCode);
+                return NotFound<CommentScrollResponse<CommentDto>>(
+                    PostM.Errors.PostNotFound,
+                    PostM.Errors.PostNotFoundCode);
             }
 
-            var parentQuery = _commentRepository.GetQueryByPostId(postId, ct)
+            var parentQuery = _commentRepository.GetQueryByPostId(postId)
                 .Where(c => c.ParentId == null);
 
             if (lastId.HasValue && lastId.Value > 0)
@@ -49,34 +51,76 @@ namespace PostApiService.Services
 
             var parents = await parentQuery
                 .OrderByDescending(c => c.Id)
-                .Include(c => c.User)
                 .Take(pageSize + 1)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Content,
+                    Author = c.User != null ? c.User.UserName ?? "Unknown" : "Unknown",
+                    c.CreatedAt,
+                    c.UserId,
+                    c.ParentId,
+                    c.IsDeleted
+                })
                 .ToListAsync(ct);
 
             bool hasNextPage = parents.Count > pageSize;
-            if (hasNextPage) parents.RemoveAt(parents.Count - 1);
+            if (hasNextPage)
+            {
+                parents.RemoveAt(parents.Count - 1);
+            }
 
             var flatResult = new List<CommentDto>();
 
-            if (parents.Any())
+            if (parents.Count > 0)
             {
                 var parentIds = parents.Select(p => p.Id).ToList();
+                var parentAuthorById = parents.ToDictionary(p => p.Id, p => p.Author);
 
-                var replies = await _commentRepository.GetQueryByPostId(postId, ct)
+                var replies = await _commentRepository.GetQueryByPostId(postId)
                     .Where(c => c.ParentId.HasValue && parentIds.Contains(c.ParentId.Value))
-                    .Include(c => c.User)
                     .OrderBy(c => c.CreatedAt)
+                    .Select(c => new
+                    {
+                        c.Id,
+                        c.Content,
+                        Author = c.User != null ? c.User.UserName ?? "Unknown" : "Unknown",
+                        c.CreatedAt,
+                        c.UserId,
+                        ParentId = c.ParentId!.Value,
+                        c.IsDeleted
+                    })
                     .ToListAsync(ct);
 
-                var repliesLookup = replies.ToLookup(r => r.ParentId!.Value);
+                var repliesLookup = replies.ToLookup(r => r.ParentId);
 
                 foreach (var parent in parents)
                 {
-                    flatResult.Add(parent.ToCommentDto());
+                    flatResult.Add(new CommentDto(
+                        Id: parent.Id,
+                        Content: parent.Content,
+                        Author: parent.Author,
+                        CreatedAt: parent.CreatedAt,
+                        UserId: parent.UserId,
+                        ParentId: parent.ParentId,
+                        ReplyToUserName: null,
+                        IsDeleted: parent.IsDeleted
+                    ));
 
                     foreach (var child in repliesLookup[parent.Id])
                     {
-                        flatResult.Add(child.ToCommentDto());
+                        parentAuthorById.TryGetValue(child.ParentId, out var replyToUserName);
+
+                        flatResult.Add(new CommentDto(
+                            Id: child.Id,
+                            Content: child.Content,
+                            Author: child.Author,
+                            CreatedAt: child.CreatedAt,
+                            UserId: child.UserId,
+                            ParentId: child.ParentId,
+                            ReplyToUserName: replyToUserName,
+                            IsDeleted: child.IsDeleted
+                        ));
                     }
                 }
             }
@@ -192,7 +236,7 @@ namespace PostApiService.Services
 
             existingComment.Content = sanitizedContent;
             if (isAdmin && existingComment.UserId != userId)
-            {                
+            {
                 Log.Information(Comments.AdminUpdatedComment,
                      userId,
                      commentId,
@@ -246,7 +290,7 @@ namespace PostApiService.Services
             if (isAdmin && existingComment.UserId != userId)
             {
                 Log.Information(Comments.AdminDeletedComment, userId, commentId, existingComment.UserId, WebContext.IpAddress);
-            }            
+            }
 
             bool hasReplies = await _commentRepository.HasRepliesAsync(commentId, ct);
 
