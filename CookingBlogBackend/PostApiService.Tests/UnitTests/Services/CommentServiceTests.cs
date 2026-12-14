@@ -23,7 +23,7 @@ namespace PostApiService.Tests.UnitTests.Services
             _mockWebContext = Substitute.For<IWebContext>();
 
             _service = new CommentService(_mockCommentRepo, _mockSanitizeService, _mockPostRepo, _mockWebContext);
-        }
+        }        
 
         [Fact]
         public async Task GetCommentsByPostIdAsync_PostNotFound_ReturnsNotFoundResult()
@@ -41,7 +41,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.NotFound, result.Status);
             Assert.Equal(PostM.Errors.PostNotFoundCode, result.ErrorCode);
 
-            _mockCommentRepo.DidNotReceive().GetQueryByPostId(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            _mockCommentRepo.DidNotReceive().GetQueryByPostId(Arg.Any<int>());
         }
 
         [Fact]
@@ -55,15 +55,15 @@ namespace PostApiService.Tests.UnitTests.Services
                 .Returns(true);
 
             var commentsList = new List<Comment>
-            {
-                new Comment { Id = 10, Content = "Newest", UserId = "u1", User = new IdentityUser { UserName = "Max" }, ParentId = null },
-                new Comment { Id = 9, Content = "Older", UserId = "u2", User = new IdentityUser { UserName = "Vika" }, ParentId = null },
-                new Comment { Id = 1, Content = "Oldest", UserId = "u3", User = new IdentityUser { UserName = "Oleg" }, ParentId = null }
-            };
+    {
+        new Comment { Id = 10, PostId = postId, Content = "Newest", UserId = "u1", User = new IdentityUser { UserName = "Max" }, ParentId = null },
+        new Comment { Id = 9, PostId = postId, Content = "Older", UserId = "u2", User = new IdentityUser { UserName = "Vika" }, ParentId = null },
+        new Comment { Id = 1, PostId = postId, Content = "Oldest", UserId = "u3", User = new IdentityUser { UserName = "Oleg" }, ParentId = null }
+    };
 
             var mockQuery = commentsList.AsQueryable().BuildMock();
 
-            _mockCommentRepo.GetQueryByPostId(postId, Arg.Any<CancellationToken>())
+            _mockCommentRepo.GetQueryByPostId(postId)
                 .Returns(mockQuery);
 
             // Act
@@ -73,7 +73,8 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.True(result.IsSuccess);
             var response = result.Value;
 
-            Assert.Equal(2, response!.Items.Count());
+            Assert.Equal(3, response!.TotalCount);
+            Assert.Equal(2, response.Items.Count());
             Assert.Equal(10, response.Items.First().Id);
             Assert.Equal(9, response.LastId);
             Assert.True(response.HasNextPage);
@@ -91,15 +92,15 @@ namespace PostApiService.Tests.UnitTests.Services
                 .Returns(true);
 
             var commentsList = new List<Comment>
-            {
-                new Comment { Id = 10, PostId = postId, ParentId = null, User = new IdentityUser() },
-                new Comment { Id = 5, PostId = postId, ParentId = null, User = new IdentityUser { UserName = "User5" } },
-                new Comment { Id = 2, PostId = postId, ParentId = null, User = new IdentityUser { UserName = "User2" } }
-            };
+    {
+        new Comment { Id = 10, PostId = postId, Content = "Ten", UserId = "u10", ParentId = null, User = new IdentityUser { UserName = "User10" } },
+        new Comment { Id = 5, PostId = postId, Content = "Five", UserId = "u5", ParentId = null, User = new IdentityUser { UserName = "User5" } },
+        new Comment { Id = 2, PostId = postId, Content = "Two", UserId = "u2", ParentId = null, User = new IdentityUser { UserName = "User2" } }
+    };
 
             var mockQuery = commentsList.AsQueryable().BuildMock();
 
-            _mockCommentRepo.GetQueryByPostId(postId, Arg.Any<CancellationToken>())
+            _mockCommentRepo.GetQueryByPostId(postId)
                 .Returns(mockQuery);
 
             // Act
@@ -107,10 +108,13 @@ namespace PostApiService.Tests.UnitTests.Services
 
             // Assert
             Assert.True(result.IsSuccess);
-            Assert.Equal(2, result!.Value!.Items.Count());
-            Assert.All(result.Value.Items, c => Assert.True(c.Id < lastId));
-            Assert.Equal(5, result.Value.Items.First().Id);
-            Assert.False(result.Value.HasNextPage);
+            var response = result.Value!;
+            Assert.Equal(2, response.TotalCount);
+            Assert.Equal(2, response.Items.Count());
+            Assert.All(response.Items, c => Assert.True(c.Id < lastId));
+            Assert.Equal(5, response.Items.First().Id);
+            Assert.Equal(2, response.LastId);
+            Assert.False(response.HasNextPage);
         }
 
         [Fact]
@@ -277,7 +281,7 @@ namespace PostApiService.Tests.UnitTests.Services
             {
                 Id = commentId,
                 UserId = ownerId,
-                User = new IdentityUser { Id = ownerId, UserName = "Author" }                
+                User = new IdentityUser { Id = ownerId, UserName = "Author" }
             };
             var adminUser = new IdentityUser { Id = adminId, UserName = "Admin" };
 
@@ -291,7 +295,7 @@ namespace PostApiService.Tests.UnitTests.Services
             var result = await _service.UpdateCommentAsync(commentId, newContent);
 
             // Assert
-            Assert.True(result.IsSuccess);            
+            Assert.True(result.IsSuccess);
             Assert.Equal(newContent, existingComment.Content);
 
             await _mockCommentRepo.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
@@ -310,7 +314,7 @@ namespace PostApiService.Tests.UnitTests.Services
             {
                 Id = commentId,
                 UserId = userId,
-                User = currentUser                
+                User = currentUser
             };
 
             _mockWebContext.UserId.Returns(userId);
@@ -324,7 +328,7 @@ namespace PostApiService.Tests.UnitTests.Services
 
             // Assert
             Assert.True(result.IsSuccess);
-            Assert.Equal(newContent, existingComment.Content);           
+            Assert.Equal(newContent, existingComment.Content);
 
             await _mockCommentRepo.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         }
@@ -426,10 +430,10 @@ namespace PostApiService.Tests.UnitTests.Services
             // Assert            
             Assert.True(result.IsSuccess);
             Assert.Equal(CommentM.Success.CommentDeletedSuccessfully, result.Message);
-            
+
             await _mockCommentRepo.Received(1).DeleteAsync(existingComment, ct);
             await _mockCommentRepo.Received(1).SaveChangesAsync(ct);
-        }        
+        }
 
         [Fact]
         public async Task DeleteCommentAsync_ShouldPerformSoftDelete_WhenCommentHasReplies()
