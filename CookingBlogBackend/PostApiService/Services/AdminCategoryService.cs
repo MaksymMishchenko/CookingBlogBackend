@@ -1,4 +1,5 @@
 ﻿using PostApiService.Helper;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Infrastructure.Services;
 using PostApiService.Interfaces;
 using PostApiService.Models.Dto.Requests;
@@ -11,13 +12,17 @@ namespace PostApiService.Services
     {
         private readonly ICategoryRepository _categoryRepository;
         private readonly IPostRepository _postRepository;
+        private readonly ICacheService _cacheService;
 
-        public AdminCategoryService(ICategoryRepository categoryRepository,
+        public AdminCategoryService(
+            ICategoryRepository categoryRepository,
             IWebContext webContext,
-            IPostRepository postRepository) : base(webContext)
+            IPostRepository postRepository,
+            ICacheService cacheService) : base(webContext)
         {
             _categoryRepository = categoryRepository;
             _postRepository = postRepository;
+            _cacheService = cacheService;
         }
 
         public async Task<Result<CategoryDto>> GetCategoryByIdAsync(int id, CancellationToken ct = default)
@@ -64,6 +69,8 @@ namespace PostApiService.Services
             await _categoryRepository.AddAsync(categoryEntity, ct);
             await _categoryRepository.SaveChangesAsync(ct);
 
+            await _cacheService.RemoveAsync(CacheConstants.AllCategoriesKey, ct);
+
             return Success(categoryEntity.ToDto(), CategoryM.Success.CategoryAddedSuccessfully);
         }
 
@@ -105,6 +112,8 @@ namespace PostApiService.Services
             categoryDto.UpdateEntity(category);
             await _categoryRepository.SaveChangesAsync(ct);
 
+            await _cacheService.RemoveAsync(CacheConstants.AllCategoriesKey, ct);
+
             var responseDto = category.ToDto();
 
             return Success(responseDto, CategoryM.Success.CategoryUpdatedSuccessfully);
@@ -136,6 +145,8 @@ namespace PostApiService.Services
 
             await _categoryRepository.DeleteAsync(category, ct);
             await _categoryRepository.SaveChangesAsync(ct);
+
+            await _cacheService.RemoveAsync(CacheConstants.AllCategoriesKey, ct);
 
             return Success(CategoryM.Success.CategoryDeletedSuccessfully);
         }

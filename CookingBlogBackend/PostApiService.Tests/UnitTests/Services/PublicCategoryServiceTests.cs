@@ -1,4 +1,7 @@
 ﻿using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
+using PostApiService.Interfaces;
+using PostApiService.Models.Dto.Response;
 using PostApiService.Repositories;
 using PostApiService.Services;
 using System.Linq.Expressions;
@@ -8,12 +11,15 @@ namespace PostApiService.Tests.UnitTests.Services
     public class PublicCategoryServiceTests
     {
         private readonly ICategoryRepository _mockCategoryRepo;
+
+        private readonly ICacheService _mockCacheService;
         private readonly PublicCategoryService _categoryService;
 
         public PublicCategoryServiceTests()
         {
             _mockCategoryRepo = Substitute.For<ICategoryRepository>();
-            _categoryService = new PublicCategoryService(_mockCategoryRepo);
+            _mockCacheService = Substitute.For<ICacheService>();
+            _categoryService = new PublicCategoryService(_mockCategoryRepo, _mockCacheService);
         }
 
         [Fact]
@@ -90,6 +96,12 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(categories[0].Id, result.Value[0].Id);
 
             await _mockCategoryRepo.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
+
+            await _mockCacheService.Received(1).SetAsync(
+                CacheConstants.AllCategoriesKey,
+                Arg.Any<List<CategoryDto>>(),
+                CacheConstants.Ttl.Categories,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -107,6 +119,43 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Empty(result.Value!);
 
             await _mockCategoryRepo.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
+
+            await _mockCacheService.Received(1).SetAsync(
+                CacheConstants.AllCategoriesKey,
+                Arg.Any<List<CategoryDto>>(),
+                CacheConstants.Ttl.Categories,
+                Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task GetAllCategoriesAsync_ShouldReturnCachedCategories_WhenCacheHit()
+        {
+            // Arrange
+            var cachedDtos = new List<CategoryDto>
+            {
+                new(1, "Soups", "soups")
+            };
+
+            _mockCacheService
+                .GetAsync<List<CategoryDto>>(CacheConstants.AllCategoriesKey, Arg.Any<CancellationToken>())
+                .Returns(cachedDtos);
+
+            // Act
+            var result = await _categoryService.GetAllCategoriesAsync();
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            Assert.Equal(ResultStatus.Success, result.Status);
+            Assert.NotNull(result.Value);
+            Assert.Single(result.Value);
+            Assert.Equal("Soups", result.Value[0].Name);
+
+            await _mockCategoryRepo.DidNotReceive().GetAllAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<List<CategoryDto>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
     }
 }
