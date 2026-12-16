@@ -1,6 +1,8 @@
 ﻿using PostApiService.Helper;
 using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Infrastructure.Services;
+using PostApiService.Interfaces;
 using PostApiService.Models.Dto.Requests;
 using PostApiService.Repositories;
 using PostApiService.Services;
@@ -13,6 +15,7 @@ namespace PostApiService.Tests.UnitTests.Services
         private readonly ICategoryRepository _mockCategoryRepo;
         private readonly IPostRepository _mockPostRepo;
         private readonly IWebContext _mockWebContext;
+        private readonly ICacheService _mockCacheService;
         private readonly AdminCategoryService _categoryService;
 
         public AdminCategoryServiceTests()
@@ -20,7 +23,9 @@ namespace PostApiService.Tests.UnitTests.Services
             _mockPostRepo = Substitute.For<IPostRepository>();
             _mockWebContext = Substitute.For<IWebContext>();
             _mockCategoryRepo = Substitute.For<ICategoryRepository>();
-            _categoryService = new AdminCategoryService(_mockCategoryRepo, _mockWebContext, _mockPostRepo);
+            _mockCacheService = Substitute.For<ICacheService>();
+            _categoryService = new AdminCategoryService(_mockCategoryRepo,
+                _mockWebContext, _mockPostRepo, _mockCacheService);
         }
 
         [Fact]
@@ -32,7 +37,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>()).Returns(category);
 
             // Act
@@ -56,7 +60,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>()).Returns((Category)null!);
 
             // Act
@@ -116,7 +119,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(),
                 Arg.Any<CancellationToken>()).Returns(false);
 
@@ -130,6 +132,7 @@ namespace PostApiService.Tests.UnitTests.Services
 
             await _mockCategoryRepo.Received(1).AddAsync(Arg.Is<Category>(c => c.Name == expectedName),
                 Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).RemoveAsync(CacheConstants.AllCategoriesKey, Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -157,8 +160,9 @@ namespace PostApiService.Tests.UnitTests.Services
 
             await _mockCategoryRepo.Received(1).AnyAsync
                 (Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>());
-            await _mockCategoryRepo.DidNotReceive().AddAsync(Arg.Any<Category>());
+            await _mockCategoryRepo.DidNotReceive().AddAsync(Arg.Any<Category>(), Arg.Any<CancellationToken>());
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -170,7 +174,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>())
                              .Returns(false);
 
@@ -182,6 +185,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(expectedSlug, result.Value!.Slug);
 
             await _mockCategoryRepo.Received(1).AddAsync(Arg.Is<Category>(c => c.Slug == expectedSlug), Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).RemoveAsync(CacheConstants.AllCategoriesKey, Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -193,10 +197,8 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(), token)
                              .Returns(false);
-
             _mockCategoryRepo.AddAsync(Arg.Any<Category>(), token)
                              .Returns(Task.CompletedTask);
 
@@ -213,6 +215,7 @@ namespace PostApiService.Tests.UnitTests.Services
                 (Arg.Any<Expression<Func<Category, bool>>>(), token);
             await _mockCategoryRepo.Received(1).AddAsync(Arg.Is<Category>(c => c.Name == dto.Name), token);
             await _mockCategoryRepo.Received(1).SaveChangesAsync(token);
+            await _mockCacheService.Received(1).RemoveAsync(CacheConstants.AllCategoriesKey, token);
         }
 
         [Fact]
@@ -230,6 +233,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Unauthorized, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -248,6 +252,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Forbidden, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -259,7 +264,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>()).Returns((Category)null!);
 
             // Act
@@ -275,6 +279,7 @@ namespace PostApiService.Tests.UnitTests.Services
             await _mockCategoryRepo.DidNotReceive().AnyAsync
                 (Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>());
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -308,11 +313,10 @@ namespace PostApiService.Tests.UnitTests.Services
 
             await _mockCategoryRepo.Received(1).GetByIdAsync
                 (categoryId, Arg.Any<CancellationToken>());
-
             await _mockCategoryRepo.Received(1).AnyAsync
                 (Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>());
-
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -329,7 +333,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>())
                 .Returns(existingCategory);
-
             _mockCategoryRepo.AnyAsync(Arg.Any<Expression<Func<Category, bool>>>(), Arg.Any<CancellationToken>())
                 .Returns(true);
 
@@ -340,6 +343,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Conflict, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -368,10 +372,9 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.True(result.IsSuccess);
             Assert.Equal(ResultStatus.Success, result.Status);
             Assert.Equal(expectedName, result.Value!.Name);
-            Assert.Equal(dto.Name, result.Value!.Name);
             Assert.Equal(categoryId, result.Value.Id);
 
-            var expectedSlug = StringHelper.GenerateSlug(dto.Name);
+            var expectedSlug = StringHelper.GenerateSlug(expectedName);
             Assert.Equal(expectedSlug, result.Value!.Slug);
             Assert.Equal(expectedSlug, existingCategory.Slug);
 
@@ -380,6 +383,7 @@ namespace PostApiService.Tests.UnitTests.Services
             await _mockCategoryRepo.Received(1).AnyAsync
                 (Arg.Any<Expression<Func<Category, bool>>>(), token);
             await _mockCategoryRepo.Received(1).SaveChangesAsync(token);
+            await _mockCacheService.Received(1).RemoveAsync(CacheConstants.AllCategoriesKey, token);
         }
 
         [Fact]
@@ -399,6 +403,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Unauthorized, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().GetByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -419,6 +424,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Forbidden, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().GetByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -429,7 +435,6 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>()).Returns((Category)null!);
 
             // Act
@@ -447,6 +452,7 @@ namespace PostApiService.Tests.UnitTests.Services
             await _mockCategoryRepo.DidNotReceive().DeleteAsync
                 (Arg.Any<Category>(), Arg.Any<CancellationToken>());
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -458,9 +464,7 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, Arg.Any<CancellationToken>()).Returns(category);
-
             _mockPostRepo.AnyAsync(Arg.Any<Expression<Func<Post, bool>>>(), Arg.Any<CancellationToken>())
                          .Returns(true);
 
@@ -479,6 +483,7 @@ namespace PostApiService.Tests.UnitTests.Services
             await _mockCategoryRepo.DidNotReceive().DeleteAsync
                 (Arg.Any<Category>(), Arg.Any<CancellationToken>());
             await _mockCategoryRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -491,9 +496,7 @@ namespace PostApiService.Tests.UnitTests.Services
 
             _mockWebContext.UserId.Returns("admin-id");
             _mockWebContext.IsAdmin.Returns(true);
-
             _mockCategoryRepo.GetByIdAsync(categoryId, token).Returns(category);
-
             _mockPostRepo.AnyAsync(Arg.Any<Expression<Func<Post, bool>>>(), token)
                          .Returns(false);
 
@@ -511,6 +514,7 @@ namespace PostApiService.Tests.UnitTests.Services
             await _mockCategoryRepo.Received(1).DeleteAsync
                 (category, token);
             await _mockCategoryRepo.Received(1).SaveChangesAsync(token);
+            await _mockCacheService.Received(1).RemoveAsync(CacheConstants.AllCategoriesKey, token);
         }
 
         [Fact]
@@ -528,6 +532,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Unauthorized, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().GetByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -546,6 +551,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Forbidden, result.Status);
 
             await _mockCategoryRepo.DidNotReceive().GetByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
     }
 }
