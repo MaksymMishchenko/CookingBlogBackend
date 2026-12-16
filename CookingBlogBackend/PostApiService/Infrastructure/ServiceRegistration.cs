@@ -76,6 +76,7 @@ namespace PostApiService.Infrastructure
             services.AddExternalTools(configuration);
             services.AddAppRateLimiting(configuration);
             services.AddCloudinaryStorage(configuration, environment);
+            services.AddRedisCaching(configuration);
             services.AddHostedService<OrphanedPostImagesCleanupService>();
 
             return services;
@@ -775,6 +776,30 @@ namespace PostApiService.Infrastructure
 
             services.AddSingleton<ICloudinaryWrapper, CloudinaryWrapper>();
             services.AddScoped<IFileStorageService, FileStorageService>();
+
+            return services;
+        }
+
+        public static IServiceCollection AddRedisCaching(
+            this IServiceCollection services,
+            IConfiguration configuration)
+        {
+            var redisConnection = configuration.GetConnectionString(ConfigConstants.RedisConnection);
+
+            if (!string.IsNullOrWhiteSpace(redisConnection))
+            {
+                services.AddStackExchangeRedisCache(options =>
+                {
+                    options.Configuration = redisConnection;
+                    options.InstanceName = ConfigConstants.RedisInstanceName;
+                });
+            }
+            else
+            {
+                services.AddDistributedMemoryCache();
+            }
+
+            services.AddScoped<ICacheService, RedisCacheService>();
 
             return services;
         }
