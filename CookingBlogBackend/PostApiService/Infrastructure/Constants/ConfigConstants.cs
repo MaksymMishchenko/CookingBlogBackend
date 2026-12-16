@@ -3,6 +3,8 @@
     public static class ConfigConstants
     {
         public const string DefaultConnection = "DefaultConnection";
+        public const string RedisConnection = "Redis";
+        public const string RedisInstanceName = "CookingBlog_";
         public const string PostgresHealthCheckName = "PostgreSQL";
         public const string HealthCheckPath = "/health";
         public const string JwtSection = "JwtConfiguration";
