@@ -1,4 +1,5 @@
 ﻿using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
 
 namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
 {
@@ -24,6 +25,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
             await _mockPostImageRepository.DidNotReceive().GetByPostIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -47,6 +49,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
             await _mockPostImageRepository.DidNotReceive().GetByPostIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -77,6 +80,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
             await _mockPostImageRepository.DidNotReceive().GetByPostIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -105,6 +109,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
                     p.Id == postId), Arg.Any<CancellationToken>());
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
             await _mockPostImageRepository.DidNotReceive().GetByPostIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -113,7 +118,14 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             // Arrange
             int postId = 1;
             string userId = "contributor-1-id";
-            var existingPost = new Post { Id = postId, Title = "To be deleted", AuthorId = userId };
+            var existingPost = new Post
+            {
+                Id = postId,
+                Title = "To be deleted",
+                Slug = "to-be-deleted",
+                AuthorId = userId,
+                Category = new Category { Id = 1, Slug = "desserts" }
+            };
 
             _mockWebContext.UserId.Returns(userId);
             _mockWebContext.IsAdmin.Returns(false);
@@ -135,8 +147,41 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
 
             await _mockRepository.Received(1).DeleteAsync(existingPost, ct);
             await _mockRepository.Received(1).SaveChangesAsync(ct);
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("desserts", "to-be-deleted"), ct);
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
             await _mockPostImageRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task DeletePostAsync_ShouldNormalizeSlugAndSkipCache_WhenCategorySlugIsMissing()
+        {
+            // Arrange
+            const int postId = 1;
+            const string userId = "contributor-1-id";
+            var existingPost = new Post
+            {
+                Id = postId,
+                Title = "Post without category slug",
+                Slug = "  <b>My-Post</b>  ",
+                AuthorId = userId,
+                Category = new Category { Id = 1, Slug = string.Empty }
+            };
+            var ct = CancellationToken.None;
+
+            _mockWebContext.UserId.Returns(userId);
+            _mockWebContext.IsAdmin.Returns(false);
+            _mockWebContext.IsContributor.Returns(true);
+            _mockRepository.GetByIdAsync(postId, ct).Returns(existingPost);
+
+            // Act
+            var result = await _adminPostService.DeletePostAsync(postId, ct);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            await _mockRepository.Received(1).DeleteAsync(existingPost, ct);
+            await _mockRepository.Received(1).SaveChangesAsync(ct);
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), ct);
         }
 
         [Fact]
