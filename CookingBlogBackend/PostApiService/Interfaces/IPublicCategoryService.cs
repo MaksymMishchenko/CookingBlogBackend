@@ -13,5 +13,7 @@ namespace PostApiService.Interfaces
         Task<string?> GetNameBySlugAsync(string? categorySlug, CancellationToken ct = default);
 
         Task<string?> GetNameByIdAsync(int? id, CancellationToken ct);
+
+        Task<string?> GetSlugByIdAsync(int? id, CancellationToken ct = default);
     }
 }
