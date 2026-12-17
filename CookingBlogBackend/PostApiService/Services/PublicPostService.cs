@@ -1,4 +1,5 @@
 ﻿using PostApiService.Helper;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Interfaces;
 using PostApiService.Models.Constants;
 using PostApiService.Models.Dto.Requests;
@@ -16,14 +17,18 @@ namespace PostApiService.Services
         private readonly IPostRepository _postRepository;
         private readonly IPublicCategoryService _catService;
         private readonly ISnippetGeneratorService _snippetGenerator;
+        private readonly ICacheService _cacheService;
 
-        public PublicPostService(IPostRepository postRepository,
+        public PublicPostService(
+            IPostRepository postRepository,
             IPublicCategoryService catService,
-            ISnippetGeneratorService snippetGenerator)
+            ISnippetGeneratorService snippetGenerator,
+            ICacheService cacheService)
         {
             _postRepository = postRepository;
             _catService = catService;
             _snippetGenerator = snippetGenerator;
+            _cacheService = cacheService;
         }
 
         private async Task<Result<PagedSearchResult<SearchPostListDto>>> GetPostsWithSnippetsAsync(
@@ -150,7 +155,7 @@ namespace PostApiService.Services
                 ct);
 
             return Success<object>(result);
-        }        
+        }
 
         /// <summary>
         /// Retrieves the details of a specific active post based on its slug and category slug.
@@ -169,6 +174,14 @@ namespace PostApiService.Services
                     PostM.Errors.SlugAndCategoryRequiredCode);
             }
 
+            var cacheKey = CacheConstants.PostBySlug(cleanCategory, cleanSlug);
+
+            var cachedPost = await _cacheService.GetAsync<PostDetailsDto>(cacheKey, ct);
+            if (cachedPost is not null)
+            {
+                return Success(cachedPost);
+            }
+
             var postDto = await _postRepository.GetPostDetailsBySlugAsync(
                 cleanSlug,
                 cleanCategory,
@@ -183,6 +196,12 @@ namespace PostApiService.Services
                     PostM.Errors.PostNotFoundByPath,
                     PostM.Errors.PostNotFoundByPathCode);
             }
+
+            await _cacheService.SetAsync(
+                cacheKey,
+                postDto,
+                CacheConstants.Ttl.PostDetails,
+                ct);
 
             return Success(postDto);
         }

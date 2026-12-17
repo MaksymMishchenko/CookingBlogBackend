@@ -1,5 +1,7 @@
 ﻿using MockQueryable;
+using NSubstitute;
 using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Interfaces;
 using PostApiService.Models.Dto.Requests;
 using PostApiService.Models.Dto.Response;
@@ -13,6 +15,7 @@ namespace PostApiService.Tests.UnitTests
         private readonly IPostRepository _mockRepository;
         private readonly IPublicCategoryService _mockCategoryService;
         private readonly ISnippetGeneratorService _mockSnippetGenerator;
+        private readonly ICacheService _mockCacheService;
         private readonly PublicPostService _postService;
 
         public PublicPostServiceTests()
@@ -20,14 +23,20 @@ namespace PostApiService.Tests.UnitTests
             _mockRepository = Substitute.For<IPostRepository>();
             _mockCategoryService = Substitute.For<IPublicCategoryService>();
             _mockSnippetGenerator = Substitute.For<ISnippetGeneratorService>();
-            _postService = new PublicPostService(_mockRepository, _mockCategoryService, _mockSnippetGenerator);
+            _mockCacheService = Substitute.For<ICacheService>();
+
+            _postService = new PublicPostService(
+                _mockRepository,
+                _mockCategoryService,
+                _mockSnippetGenerator,
+                _mockCacheService);
         }
 
         [Theory]
         [InlineData(1, 2, 2, 5)]
         [InlineData(3, 2, 1, 5)]
         public async Task GetPostsPagedAsync_Pagination_ShouldReturnCorrectSubsets(
-        int page, int size, int expectedItemsCount, int totalInDb)
+            int page, int size, int expectedItemsCount, int totalInDb)
         {
             // Arrange
             var dto = new PublicPostQueryDto(
@@ -152,57 +161,6 @@ namespace PostApiService.Tests.UnitTests
             Assert.Equal(PostM.Errors.CategoryNotFoundCode, result.ErrorCode);
         }
 
-        //[Theory]
-        //[InlineData("valid-category", "<h1></h1>")]
-        //[InlineData("   ", "valid-slug")]
-        //[InlineData("  ", "  ")]
-        //public async Task GetPostBySlugAsync_ShouldReturnInvalid_WhenInputsAreEmptyAfterHtmlStriping(string category, string slug)
-        //{
-        //    // Act
-        //    var dto = new PostRequestBySlug { Category = category, Slug = slug };
-
-        //    var result = await _postService.GetPostBySlugAsync(dto);
-
-        //    // Assert
-        //    Assert.False(result.IsSuccess);
-        //    Assert.Equal(ResultStatus.Invalid, result.Status);
-        //    Assert.Equal(PostM.Errors.SlugAndCategoryRequired, result.Message);
-        //    Assert.Equal(PostM.Errors.SlugAndCategoryRequiredCode, result.ErrorCode);
-
-        //    _mockRepository.DidNotReceive().GetPublicFilteredPosts(null, true, category);
-        //}
-
-        //[Fact]
-        //public async Task GetPostBySlugAsync_ShouldReturnNotFound_WhenPostDoesNotExistOrIsInactive()
-        //{
-        //    // Arrange
-        //    var dto = new PostRequestBySlug { Category = "any-category", Slug = "unknown-slug" };
-        //    var ct = CancellationToken.None;
-
-        //    var emptyData = new List<Post>().AsQueryable().BuildMock();
-        //    _mockRepository.GetPublicFilteredPosts(
-        //        Arg.Any<string>(),
-        //        Arg.Is(true),
-        //        Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
-        //    )
-        //    .Returns(emptyData);
-
-        //    // Act
-        //    var result = await _postService.GetPostBySlugAsync(dto, ct);
-
-        //    // Assert
-        //    Assert.False(result.IsSuccess);
-        //    Assert.Equal(ResultStatus.NotFound, result.Status);
-        //    Assert.Equal(PostM.Errors.PostNotFoundByPath, result.Message);
-        //    Assert.Equal(PostM.Errors.PostNotFoundByPathCode, result.ErrorCode);
-
-        //    _mockRepository.Received(1).GetPublicFilteredPosts(
-        //        Arg.Any<string>(),
-        //        Arg.Is(true),
-        //        Arg.Is<string>(s => s.Trim().ToLowerInvariant() == dto.Category)
-        //    );
-        //}
-        //
         [Theory]
         [InlineData("valid-category", "<h1></h1>")]
         [InlineData("   ", "valid-slug")]
@@ -224,6 +182,9 @@ namespace PostApiService.Tests.UnitTests
             Assert.Equal(PostM.Errors.SlugAndCategoryRequired, result.Message);
             Assert.Equal(PostM.Errors.SlugAndCategoryRequiredCode, result.ErrorCode);
 
+            await _mockCacheService.DidNotReceive().GetAsync<PostDetailsDto>(
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>());
             await _mockRepository.DidNotReceive().GetPostDetailsBySlugAsync(
                 Arg.Any<string>(),
                 Arg.Any<string>(),
@@ -232,11 +193,51 @@ namespace PostApiService.Tests.UnitTests
         }
 
         [Fact]
+        public async Task GetPostBySlugAsync_ShouldReturnCachedPost_WhenCacheHit()
+        {
+            // Arrange
+            var dto = new PostRequestBySlug
+            {
+                Category = "  <b>PASTA</b>  ",
+                Slug = "  Classic-Carbonara<br/>  "
+            };
+            var expectedKey = CacheConstants.PostBySlug("pasta", "classic-carbonara");
+            var cachedDto = CreateSamplePostDetailsDto(id: 42, slug: "classic-carbonara", categorySlug: "pasta");
+
+            _mockCacheService.GetAsync<PostDetailsDto>(expectedKey, Arg.Any<CancellationToken>())
+                .Returns(cachedDto);
+
+            // Act
+            var result = await _postService.GetPostBySlugAsync(dto);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            Assert.Equal(ResultStatus.Success, result.Status);
+            Assert.Equal(cachedDto, result.Value);
+
+            await _mockCacheService.Received(1).GetAsync<PostDetailsDto>(expectedKey, Arg.Any<CancellationToken>());
+            await _mockRepository.DidNotReceive().GetPostDetailsBySlugAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<bool>(),
+                Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<PostDetailsDto>(),
+                Arg.Any<TimeSpan>(),
+                Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
         public async Task GetPostBySlugAsync_ShouldReturnNotFound_WhenRepositoryReturnsNull()
         {
             // Arrange
             var dto = new PostRequestBySlug { Category = "desserts", Slug = "missing-post" };
+            var expectedKey = CacheConstants.PostBySlug("desserts", "missing-post");
             using var cts = new CancellationTokenSource();
+
+            _mockCacheService.GetAsync<PostDetailsDto>(expectedKey, cts.Token)
+                .Returns((PostDetailsDto?)null);
 
             _mockRepository.GetPostDetailsBySlugAsync(
                     "missing-post",
@@ -259,6 +260,11 @@ namespace PostApiService.Tests.UnitTests
                 "desserts",
                 true,
                 cts.Token);
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<PostDetailsDto>(),
+                Arg.Any<TimeSpan>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -270,24 +276,11 @@ namespace PostApiService.Tests.UnitTests
                 Category = "  <b>PASTA</b>  ",
                 Slug = "  Classic-Carbonara<br/>  "
             };
+            var expectedKey = CacheConstants.PostBySlug("pasta", "classic-carbonara");
+            var expectedDto = CreateSamplePostDetailsDto(id: 42, slug: "classic-carbonara", categorySlug: "pasta");
 
-            var expectedDto = new PostDetailsDto(
-                Id: 42,
-                Title: "Classic Carbonara",
-                Description: "Creamy Roman classic",
-                Content: "<p>Steps...</p>",
-                PreviewImageUrl: "https://example.com/carbonara.jpg",
-                PreviewImageAlt: "Carbonara",
-                Author: "Chef",
-                Slug: "classic-carbonara",
-                MetaTitle: "Classic Carbonara",
-                MetaDescription: "Creamy Roman classic",
-                Category: "Pasta",
-                CategorySlug: "pasta",
-                CreatedAt: new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc),
-                UpdatedAt: null,
-                CommentCount: 3
-            );
+            _mockCacheService.GetAsync<PostDetailsDto>(expectedKey, Arg.Any<CancellationToken>())
+                .Returns((PostDetailsDto?)null);
 
             _mockRepository.GetPostDetailsBySlugAsync(
                     "classic-carbonara",
@@ -313,6 +306,30 @@ namespace PostApiService.Tests.UnitTests
                 "pasta",
                 true,
                 Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                expectedKey,
+                expectedDto,
+                CacheConstants.Ttl.PostDetails,
+                Arg.Any<CancellationToken>());
         }
+
+        private static PostDetailsDto CreateSamplePostDetailsDto(int id, string slug, string categorySlug) =>
+            new(
+                Id: id,
+                Title: "Classic Carbonara",
+                Description: "Creamy Roman classic",
+                Content: "<p>Steps...</p>",
+                PreviewImageUrl: "https://example.com/carbonara.jpg",
+                PreviewImageAlt: "Carbonara",
+                Author: "Chef",
+                Slug: slug,
+                MetaTitle: "Classic Carbonara",
+                MetaDescription: "Creamy Roman classic",
+                Category: "Pasta",
+                CategorySlug: categorySlug,
+                CreatedAt: new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc),
+                UpdatedAt: null,
+                CommentCount: 3
+            );
     }
 }

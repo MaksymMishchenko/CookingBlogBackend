@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Models.Dto.Response;
 using System.Linq.Expressions;
 
@@ -27,6 +28,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Equal(Auth.LoginM.Errors.UnauthorizedAccessCode, result.ErrorCode);
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -50,6 +52,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Null(result.Value);
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -77,6 +80,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Null(result.Value);
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -118,6 +122,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
 
             _mockSanitizationService.Received(1).SanitizePost(Arg.Any<string>());
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -143,6 +148,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
 
             await _mockRepository.Received(1).GetByIdWithAuthorsAsync(postId, Arg.Any<CancellationToken>());
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -168,6 +174,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Equal(PostM.Errors.PostTitleAlreadyExistCode, result.ErrorCode);
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -193,6 +200,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Equal(PostM.Errors.PostSlugAlreadyExistCode, result.ErrorCode);
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -219,6 +227,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockCategoryService.Received(1)
                 .ExistsAsync(Arg.Is(dto.CategoryId!.Value), Arg.Any<CancellationToken>());
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -237,16 +246,20 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockCategoryService.DidNotReceive()
                 .ExistsAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
         }
-
+        
         [Fact]
         public async Task UpdatePostAsync_ShouldReturnSuccess_WhenPostUpdatedSuccessfully()
         {
             // Arrange
             const int postId = 1;
             var ct = CancellationToken.None;
-            ArrangeSuccessfulUpdate(postId, OldPreviewUrl);
+            var post = ArrangeSuccessfulUpdate(postId, OldPreviewUrl);
+            post.Slug = "classic-pie";
+            post.CategoryId = 99;
 
-            var dto = TestDataHelper.GetPostUpdateDto();
+            var dto = TestDataHelper.GetPostUpdateDto(slug: "classic-pie", categoryId: 99);
+
+            _mockCategoryService.GetSlugByIdAsync(99, ct).Returns("desserts");
 
             // Act
             var result = await _adminPostService.UpdatePostAsync(postId, dto, ct);
@@ -264,6 +277,70 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             await _mockRepository.Received(1).SaveChangesAsync(ct);
             await _mockPostImageRepository.DidNotReceive()
                 .GetUnattachedByUrlsAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("desserts", "classic-pie"), ct);
+            await _mockCacheService.DidNotReceive()
+                .RemoveAsync(Arg.Is<string>(k => k != CacheConstants.PostBySlug("desserts", "classic-pie")), ct);
+        }
+
+        [Fact]
+        public async Task UpdatePostAsync_ShouldInvalidateBothOldAndNewCacheKeys_WhenSlugChanges()
+        {
+            // Arrange
+            const int postId = 1;
+            var ct = CancellationToken.None;
+            var post = ArrangeSuccessfulUpdate(postId, OldPreviewUrl);
+            post.Slug = "old-post-slug";
+            post.CategoryId = 1;
+
+            _mockCategoryService.GetSlugByIdAsync(1, ct).Returns("desserts");
+
+            var dto = TestDataHelper.GetPostUpdateDto(
+                title: "New Title",
+                slug: "new-post-slug",
+                categoryId: 1);
+
+            // Act
+            var result = await _adminPostService.UpdatePostAsync(postId, dto, ct);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            await _mockRepository.Received(1).SaveChangesAsync(ct);
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("desserts", "old-post-slug"), ct);
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("desserts", "new-post-slug"), ct);
+        }
+
+        [Fact]
+        public async Task UpdatePostAsync_ShouldInvalidateBothOldAndNewCacheKeys_WhenCategoryChanges()
+        {
+            // Arrange
+            const int postId = 1;
+            var ct = CancellationToken.None;
+            var post = ArrangeSuccessfulUpdate(postId, OldPreviewUrl);
+            post.Slug = "shared-slug";
+            post.CategoryId = 1;
+
+            _mockCategoryService.ExistsAsync(2, ct).Returns(true);
+            _mockCategoryService.GetSlugByIdAsync(1, ct).Returns("breakfast");
+            _mockCategoryService.GetSlugByIdAsync(2, ct).Returns("desserts");
+
+            var dto = TestDataHelper.GetPostUpdateDto(
+                title: "Updated Title",
+                slug: "shared-slug",
+                categoryId: 2);
+
+            // Act
+            var result = await _adminPostService.UpdatePostAsync(postId, dto, ct);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            await _mockRepository.Received(1).SaveChangesAsync(ct);
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("breakfast", "shared-slug"), ct);
+            await _mockCacheService.Received(1)
+                .RemoveAsync(CacheConstants.PostBySlug("desserts", "shared-slug"), ct);
         }
 
         [Fact]
@@ -357,6 +434,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
 
             await _mockRepository.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
             await _mockFileStorageService.DidNotReceive().DeleteByUrlAsync(Arg.Any<string>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -399,6 +477,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             Assert.Equal(ResultStatus.Conflict, result.Status);
             await _mockFileStorageService.DidNotReceive()
                 .SavePostPreviewAsync(Arg.Any<IFormFile>(), Arg.Any<string>());
+            await _mockCacheService.DidNotReceive().RemoveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]

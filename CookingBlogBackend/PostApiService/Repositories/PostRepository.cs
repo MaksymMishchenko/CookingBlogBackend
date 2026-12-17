@@ -88,6 +88,13 @@ namespace PostApiService.Repositories
                 .Where(p => p.Slug == slug && p.Category.Slug == categorySlug)
                 .ToDetailsDtoExpression()
                 .FirstOrDefaultAsync(ct);
-        }        
+        }
+
+        public override async Task<Post?> GetByIdAsync(int id, CancellationToken ct = default)
+        {
+            return await _dbSet
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.Id == id, ct);
+        }
     }
 }

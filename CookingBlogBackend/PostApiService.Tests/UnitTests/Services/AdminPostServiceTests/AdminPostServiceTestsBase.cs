@@ -14,6 +14,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
         protected readonly IHtmlSanitizationService _mockSanitizationService;
         protected readonly IPublicCategoryService _mockCategoryService;
         protected readonly IFileStorageService _mockFileStorageService;
+        protected readonly ICacheService _mockCacheService;
         protected readonly AdminPostService _adminPostService;
         protected const string OldPreviewUrl = "https://res.cloudinary.com/x/image/upload/v1/posts/old-abc123.webp";
         protected const string NewPreviewUrl = "https://res.cloudinary.com/x/image/upload/v2/posts/new-def456.webp";
@@ -26,6 +27,7 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
             _mockSanitizationService = Substitute.For<IHtmlSanitizationService>();
             _mockCategoryService = Substitute.For<IPublicCategoryService>();
             _mockFileStorageService = Substitute.For<IFileStorageService>();
+            _mockCacheService = Substitute.For<ICacheService>();
             _mockPostImageRepository
                 .GetByPostIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
                 .Returns([]);
@@ -33,7 +35,8 @@ namespace PostApiService.Tests.UnitTests.Services.AdminPostServiceTests
                 .GetUnattachedByUrlsAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<CancellationToken>())
                 .Returns([]);
             _adminPostService = new AdminPostService(_mockRepository, _mockPostImageRepository,
-                _mockWebContext, _mockSanitizationService, _mockCategoryService, _mockFileStorageService);
+                _mockWebContext, _mockSanitizationService, _mockCategoryService, _mockFileStorageService,
+                _mockCacheService);
         }
 
         protected Post ArrangeSuccessfulUpdate(int postId, string? existingPreviewUrl)
