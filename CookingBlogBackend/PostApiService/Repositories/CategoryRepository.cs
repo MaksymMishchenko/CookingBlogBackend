@@ -24,5 +24,17 @@
                 .Select(c => c.Name)
                 .FirstOrDefaultAsync(ct);
         }
+
+        public async Task<string?> GetSlugByIdAsync(int? id, CancellationToken ct = default)
+        {
+            if (!id.HasValue)
+                return null;
+
+            return await _dbSet
+                .AsNoTracking()
+                .Where(c => c.Id == id.Value)
+                .Select(c => c.Slug)
+                .FirstOrDefaultAsync(ct);
+        }
     }
 }

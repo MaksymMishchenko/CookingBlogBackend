@@ -157,5 +157,39 @@ namespace PostApiService.Tests.UnitTests.Services
                 Arg.Any<TimeSpan?>(),
                 Arg.Any<CancellationToken>());
         }
+
+        [Fact]
+        public async Task GetSlugByIdAsync_ShouldReturnSlug_WhenCategoryExists()
+        {
+            // Arrange
+            const int categoryId = 1;
+            const string expectedSlug = "soups";
+            using var cts = new CancellationTokenSource();
+
+            _mockCategoryRepo.GetSlugByIdAsync(categoryId, cts.Token)
+                .Returns(expectedSlug);
+
+            // Act
+            var result = await _categoryService.GetSlugByIdAsync(categoryId, cts.Token);
+
+            // Assert
+            Assert.Equal(expectedSlug, result);
+            await _mockCategoryRepo.Received(1).GetSlugByIdAsync(categoryId, cts.Token);
+        }
+
+        [Fact]
+        public async Task GetSlugByIdAsync_ShouldReturnNull_WhenCategoryNotFoundOrIdIsNull()
+        {
+            // Arrange
+            _mockCategoryRepo.GetSlugByIdAsync(null, Arg.Any<CancellationToken>())
+                .Returns((string?)null);
+
+            // Act
+            var result = await _categoryService.GetSlugByIdAsync(null);
+
+            // Assert
+            Assert.Null(result);
+            await _mockCategoryRepo.Received(1).GetSlugByIdAsync(null, Arg.Any<CancellationToken>());
+        }
     }
 }
