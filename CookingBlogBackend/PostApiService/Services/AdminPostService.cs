@@ -1,4 +1,5 @@
 ﻿using PostApiService.Helper;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Infrastructure.Services;
 using PostApiService.Interfaces;
 using PostApiService.Models.Dto.Requests;
@@ -18,19 +19,22 @@ namespace PostApiService.Services
 
         private readonly IFileStorageService _fileStorageService;
 
+        private readonly ICacheService _cacheService;
+
         public AdminPostService(IPostRepository postRepository,
             IPostImageRepository postImageRepository,
             IWebContext webContext,
             IHtmlSanitizationService sanitizer,
             IPublicCategoryService categoryService,
-            IFileStorageService fileStorageService
-            ) : base(webContext)
+            IFileStorageService fileStorageService,
+            ICacheService cacheService) : base(webContext)
         {
             _postRepository = postRepository;
             _postImageRepository = postImageRepository;
             _sanitizer = sanitizer;
             _categoryService = categoryService;
             _fileStorageService = fileStorageService;
+            _cacheService = cacheService;
         }
 
         private async Task SyncContentImagesAsync(
@@ -84,6 +88,33 @@ namespace PostApiService.Services
             if (hasDetached)
             {
                 await _postImageRepository.SaveChangesAsync(ct);
+            }
+        }
+
+        private static string? NormalizeCachePart(string? value) =>
+            string.IsNullOrWhiteSpace(value) ? null : value.StripHtml().Trim().ToLowerInvariant();
+
+        private async Task InvalidatePostCacheAsync(
+            string? oldCategorySlug,
+            string? oldPostSlug,
+            string? newCategorySlug,
+            string? newPostSlug,
+            CancellationToken ct)
+        {
+            if (!string.IsNullOrWhiteSpace(oldCategorySlug) && !string.IsNullOrWhiteSpace(oldPostSlug))
+            {
+                await _cacheService.RemoveAsync(CacheConstants.PostBySlug(oldCategorySlug, oldPostSlug), ct);
+            }
+
+            bool pathChanged =
+                !string.Equals(newCategorySlug, oldCategorySlug, StringComparison.Ordinal) ||
+                !string.Equals(newPostSlug, oldPostSlug, StringComparison.Ordinal);
+
+            if (pathChanged &&
+                !string.IsNullOrWhiteSpace(newCategorySlug) &&
+                !string.IsNullOrWhiteSpace(newPostSlug))
+            {
+                await _cacheService.RemoveAsync(CacheConstants.PostBySlug(newCategorySlug, newPostSlug), ct);
             }
         }
 
@@ -319,6 +350,11 @@ namespace PostApiService.Services
                 newPreviewUrl = imageResult.Value!;
             }
 
+            var oldPostSlug = NormalizeCachePart(postEntity.Slug);
+            var oldCategoryId = postEntity.CategoryId;
+            var oldCategorySlug = NormalizeCachePart(
+                await _categoryService.GetSlugByIdAsync(oldCategoryId, ct));
+
             postDto.UpdateEntity(postEntity, sanitizedContent, newPreviewUrl);
             await _postRepository.SaveChangesAsync(ct);
 
@@ -335,6 +371,18 @@ namespace PostApiService.Services
             var contentImageUrls = HtmlContentImageExtractor.ExtractImageUrls(sanitizedContent);
             await DetachContentImagesAsync(postEntity.Id, contentImageUrls, ct);
             await SyncContentImagesAsync(postEntity.Id, contentImageUrls, ct);
+
+            var newPostSlug = NormalizeCachePart(postEntity.Slug);
+            var newCategorySlug = postEntity.CategoryId == oldCategoryId
+                ? oldCategorySlug
+                : NormalizeCachePart(await _categoryService.GetSlugByIdAsync(postEntity.CategoryId, ct));
+
+            await InvalidatePostCacheAsync(
+                oldCategorySlug,
+                oldPostSlug,
+                newCategorySlug,
+                newPostSlug,
+                ct);
 
             Log.Information(Posts.Updated, postEntity.Title, postEntity.Id);
 
@@ -367,12 +415,19 @@ namespace PostApiService.Services
                 return Forbidden();
             }
 
+            var postSlug = NormalizeCachePart(existingPost.Slug);
+            var categorySlug = NormalizeCachePart(existingPost.Category?.Slug);
             var imageUrl = existingPost.PreviewImageUrl;
 
             await DetachContentImagesAsync(postId, null, ct);
 
             await _postRepository.DeleteAsync(existingPost, ct);
             await _postRepository.SaveChangesAsync(ct);
+
+            if (!string.IsNullOrWhiteSpace(categorySlug) && !string.IsNullOrWhiteSpace(postSlug))
+            {
+                await _cacheService.RemoveAsync(CacheConstants.PostBySlug(categorySlug, postSlug), ct);
+            }
 
             Log.Information(Posts.Deleted, postId);
 
