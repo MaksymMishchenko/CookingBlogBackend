@@ -62,5 +62,10 @@ namespace PostApiService.Services
         {
             return await _categoryRepository.GetNameByIdAsync(id, ct);
         }
+
+        public async Task<string?> GetSlugByIdAsync(int? id, CancellationToken ct = default)
+        {
+            return await _categoryRepository.GetSlugByIdAsync(id, ct);
+        }
     }
 }
