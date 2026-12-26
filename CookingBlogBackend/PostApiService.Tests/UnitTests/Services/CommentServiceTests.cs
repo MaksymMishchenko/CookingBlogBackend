@@ -1,9 +1,12 @@
 ﻿using MockQueryable;
 using PostApiService.Infrastructure.Common;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Infrastructure.Services;
 using PostApiService.Interfaces;
+using PostApiService.Models.Dto.Response;
 using PostApiService.Repositories;
 using PostApiService.Services;
+using static PostApiService.Infrastructure.Constants.LogMessages;
 
 namespace PostApiService.Tests.UnitTests.Services
 {
@@ -12,6 +15,7 @@ namespace PostApiService.Tests.UnitTests.Services
         private readonly ICommentRepository _mockCommentRepo;
         private readonly IHtmlSanitizationService _mockSanitizeService;
         private readonly IPostRepository _mockPostRepo;
+        private readonly ICacheService _mockCacheService;
         private readonly IWebContext _mockWebContext;
         private readonly CommentService _service;
 
@@ -20,9 +24,10 @@ namespace PostApiService.Tests.UnitTests.Services
             _mockCommentRepo = Substitute.For<ICommentRepository>();
             _mockSanitizeService = Substitute.For<IHtmlSanitizationService>();
             _mockPostRepo = Substitute.For<IPostRepository>();
+            _mockCacheService = Substitute.For<ICacheService>();
             _mockWebContext = Substitute.For<IWebContext>();
 
-            _service = new CommentService(_mockCommentRepo, _mockSanitizeService, _mockPostRepo, _mockWebContext);
+            _service = new CommentService(_mockCommentRepo, _mockSanitizeService, _mockPostRepo, _mockCacheService, _mockWebContext);
         }        
 
         [Fact]
@@ -42,6 +47,9 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(PostM.Errors.PostNotFoundCode, result.ErrorCode);
 
             _mockCommentRepo.DidNotReceive().GetQueryByPostId(Arg.Any<int>());
+
+            await _mockCacheService.DidNotReceive().GetAsync<long?>(Arg.Any<string>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().GetAsync<CommentScrollResponse<CommentDto>>(Arg.Any<string>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -50,16 +58,23 @@ namespace PostApiService.Tests.UnitTests.Services
             // Arrange
             int postId = 1;
             var pageSize = 2;
+            var versionKey = CacheConstants.CommentsVersion(postId);
+            var expectedCacheKey = CacheConstants.CommentsByPost(postId, version: 1, lastId: null, pageSize: pageSize);
 
             _mockPostRepo.IsPostActiveAsync(postId, Arg.Any<CancellationToken>())
                 .Returns(true);
 
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>())
+                .Returns((long?)null);
+            _mockCacheService.GetAsync<CommentScrollResponse<CommentDto>>(expectedCacheKey, Arg.Any<CancellationToken>())
+                .Returns((CommentScrollResponse<CommentDto>?)null);
+
             var commentsList = new List<Comment>
-    {
-        new Comment { Id = 10, PostId = postId, Content = "Newest", UserId = "u1", User = new IdentityUser { UserName = "Max" }, ParentId = null },
-        new Comment { Id = 9, PostId = postId, Content = "Older", UserId = "u2", User = new IdentityUser { UserName = "Vika" }, ParentId = null },
-        new Comment { Id = 1, PostId = postId, Content = "Oldest", UserId = "u3", User = new IdentityUser { UserName = "Oleg" }, ParentId = null }
-    };
+            {
+                new Comment { Id = 10, PostId = postId, Content = "Newest", UserId = "u1", User = new IdentityUser { UserName = "Max" }, ParentId = null },
+                new Comment { Id = 9, PostId = postId, Content = "Older", UserId = "u2", User = new IdentityUser { UserName = "Vika" }, ParentId = null },
+                new Comment { Id = 1, PostId = postId, Content = "Oldest", UserId = "u3", User = new IdentityUser { UserName = "Oleg" }, ParentId = null }
+            };
 
             var mockQuery = commentsList.AsQueryable().BuildMock();
 
@@ -78,6 +93,12 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(10, response.Items.First().Id);
             Assert.Equal(9, response.LastId);
             Assert.True(response.HasNextPage);
+
+            await _mockCacheService.Received(1).SetAsync(
+                expectedCacheKey,
+                response,
+                CacheConstants.Ttl.CommentsByPost,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -87,16 +108,22 @@ namespace PostApiService.Tests.UnitTests.Services
             var postId = 1;
             var lastId = 10;
             var pageSize = 5;
+            var versionKey = CacheConstants.CommentsVersion(postId);
+            var expectedCacheKey = CacheConstants.CommentsByPost(postId, version: 1, lastId: lastId, pageSize: pageSize);
 
             _mockPostRepo.IsPostActiveAsync(postId, Arg.Any<CancellationToken>())
                 .Returns(true);
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>())
+                .Returns((long?)null);
+            _mockCacheService.GetAsync<CommentScrollResponse<CommentDto>>(expectedCacheKey, Arg.Any<CancellationToken>())
+                .Returns((CommentScrollResponse<CommentDto>?)null);
 
             var commentsList = new List<Comment>
-    {
-        new Comment { Id = 10, PostId = postId, Content = "Ten", UserId = "u10", ParentId = null, User = new IdentityUser { UserName = "User10" } },
-        new Comment { Id = 5, PostId = postId, Content = "Five", UserId = "u5", ParentId = null, User = new IdentityUser { UserName = "User5" } },
-        new Comment { Id = 2, PostId = postId, Content = "Two", UserId = "u2", ParentId = null, User = new IdentityUser { UserName = "User2" } }
-    };
+            {
+                new Comment { Id = 10, PostId = postId, Content = "Ten", UserId = "u10", ParentId = null, User = new IdentityUser { UserName = "User10" } },
+                new Comment { Id = 5, PostId = postId, Content = "Five", UserId = "u5", ParentId = null, User = new IdentityUser { UserName = "User5" } },
+                new Comment { Id = 2, PostId = postId, Content = "Two", UserId = "u2", ParentId = null, User = new IdentityUser { UserName = "User2" } }
+            };
 
             var mockQuery = commentsList.AsQueryable().BuildMock();
 
@@ -115,6 +142,47 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(5, response.Items.First().Id);
             Assert.Equal(2, response.LastId);
             Assert.False(response.HasNextPage);
+
+            await _mockCacheService.Received(1).SetAsync(
+                expectedCacheKey,
+                response,
+                CacheConstants.Ttl.CommentsByPost,
+                Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task GetCommentsByPostIdAsync_ShouldReturnCachedResult_WhenCacheHit()
+        {
+            // Arrange
+            const int postId = 1;
+            const int pageSize = 5;
+            const long version = 3;
+            var versionKey = CacheConstants.CommentsVersion(postId);
+            var expectedCacheKey = CacheConstants.CommentsByPost(postId, version, lastId: null, pageSize: pageSize);
+            var cachedResponse = new CommentScrollResponse<CommentDto>(
+                Items: Array.Empty<CommentDto>(),
+                LastId: null,
+                HasNextPage: false,
+                TotalCount: 0);
+
+            _mockPostRepo.IsPostActiveAsync(postId, Arg.Any<CancellationToken>()).Returns(true);
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>()).Returns(version);
+            _mockCacheService.GetAsync<CommentScrollResponse<CommentDto>>(expectedCacheKey, Arg.Any<CancellationToken>())
+                .Returns(cachedResponse);
+
+            // Act
+            var result = await _service.GetCommentsByPostIdAsync(postId, lastId: null, pageSize: pageSize);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            Assert.Same(cachedResponse, result.Value);
+
+            _mockCommentRepo.DidNotReceive().GetQueryByPostId(Arg.Any<int>());
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<CommentScrollResponse<CommentDto>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -144,9 +212,11 @@ namespace PostApiService.Tests.UnitTests.Services
             // Arrange
             const int postId = 1;
             const int parentId = 99;
+            var versionKey = CacheConstants.CommentsVersion(postId);
             _mockWebContext.UserId.Returns("user-1");
             _mockSanitizeService.SanitizeComment(Arg.Any<string>()).Returns("Safe content");
             _mockPostRepo.IsPostActiveAsync(postId, Arg.Any<CancellationToken>()).Returns(true);
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>()).Returns((long?)1);
 
             // Act
             var result = await _service.AddCommentAsync(postId, "content", parentId);
@@ -155,6 +225,11 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.True(result.IsSuccess);
             await _mockCommentRepo.Received(1).AddAsync(Arg.Is<Comment>(c =>
                 c.ParentId == parentId && c.PostId == postId), Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                versionKey,
+                2L,
+                CacheConstants.Ttl.CommentsVersion,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -166,6 +241,12 @@ namespace PostApiService.Tests.UnitTests.Services
             var result = await _service.AddCommentAsync(1, "<script></script>", null);
 
             Assert.Equal(ResultStatus.Invalid, result.Status);
+
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<long>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -186,6 +267,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(Auth.LoginM.Errors.UnauthorizedAccessCode, result.ErrorCode);
 
             await _mockCommentRepo.DidNotReceive().AddAsync(Arg.Any<Comment>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -209,6 +291,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(CommentM.Errors.EmptyCode, result.ErrorCode);
 
             await _mockCommentRepo.DidNotReceive().AddAsync(Arg.Any<Comment>(), Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -238,6 +321,7 @@ namespace PostApiService.Tests.UnitTests.Services
 
             await _mockCommentRepo.Received(1).GetWithUserAsync(commentId, Arg.Any<CancellationToken>());
             await _mockCommentRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -266,6 +350,7 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(CommentM.Errors.AccessDeniedCode, result.ErrorCode);
 
             await _mockCommentRepo.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -274,12 +359,15 @@ namespace PostApiService.Tests.UnitTests.Services
             // Arrange
             const string adminId = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
             const string ownerId = "3f2504e0-4f89-11d3-9a0c-0305e82c3302";
+            const int postId = 7;
             var commentId = 10;
             var newContent = "Moderated content";
+            var versionKey = CacheConstants.CommentsVersion(postId);
 
             var existingComment = new Comment
             {
                 Id = commentId,
+                PostId = postId,
                 UserId = ownerId,
                 User = new IdentityUser { Id = ownerId, UserName = "Author" }
             };
@@ -290,6 +378,7 @@ namespace PostApiService.Tests.UnitTests.Services
             _mockSanitizeService.SanitizeComment(Arg.Any<string>()).Returns(newContent);
             _mockWebContext.IsAdmin.Returns(true);
             _mockWebContext.IpAddress.Returns("127.0.0.1");
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>()).Returns((long?)2);
 
             // Act
             var result = await _service.UpdateCommentAsync(commentId, newContent);
@@ -299,6 +388,11 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(newContent, existingComment.Content);
 
             await _mockCommentRepo.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                versionKey,
+                3L,
+                CacheConstants.Ttl.CommentsVersion,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -306,13 +400,16 @@ namespace PostApiService.Tests.UnitTests.Services
         {
             // Arrange
             const string userId = "3f2504e0-4f89-11d3-9a0c-0305e82c3302";
+            const int postId = 4;
             const int commentId = 10;
             var newContent = "My updated comment";
+            var versionKey = CacheConstants.CommentsVersion(postId);
 
             var currentUser = new IdentityUser { Id = userId, UserName = "Owner" };
             var existingComment = new Comment
             {
                 Id = commentId,
+                PostId = postId,
                 UserId = userId,
                 User = currentUser
             };
@@ -322,6 +419,7 @@ namespace PostApiService.Tests.UnitTests.Services
             _mockSanitizeService.SanitizeComment(Arg.Any<string>()).Returns(newContent);
             _mockWebContext.IsAdmin.Returns(false);
             _mockWebContext.IpAddress.Returns("127.0.0.1");
+            _mockCacheService.GetAsync<long?>(versionKey, Arg.Any<CancellationToken>()).Returns((long?)1);
 
             // Act
             var result = await _service.UpdateCommentAsync(commentId, newContent);
@@ -331,6 +429,11 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(newContent, existingComment.Content);
 
             await _mockCommentRepo.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                versionKey,
+                2L,
+                CacheConstants.Ttl.CommentsVersion,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -349,6 +452,8 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Unauthorized, result.Status);
             Assert.Equal(Auth.LoginM.Errors.UnauthorizedAccess, result.Message);
             Assert.Equal(Auth.LoginM.Errors.UnauthorizedAccessCode, result.ErrorCode);
+
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -372,6 +477,8 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.NotFound, result.Status);
             Assert.Equal(CommentM.Errors.NotFound, result.Message);
             Assert.Equal(CommentM.Errors.NotFoundCode, result.ErrorCode);
+
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -401,6 +508,8 @@ namespace PostApiService.Tests.UnitTests.Services
             Assert.Equal(ResultStatus.Forbidden, result.Status);
             Assert.Equal(CommentM.Errors.AccessDenied, result.Message);
             Assert.Equal(CommentM.Errors.AccessDeniedCode, result.ErrorCode);
+
+            await _mockCacheService.DidNotReceive().SetAsync(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
         }
 
         [Theory]
@@ -412,13 +521,16 @@ namespace PostApiService.Tests.UnitTests.Services
             bool isAdmin)
         {
             // Arrange
+            const int postId = 8;
             var commentId = 1;
             var ct = CancellationToken.None;
+            var versionKey = CacheConstants.CommentsVersion(postId);
 
-            var existingComment = new Comment { Id = commentId, UserId = commentOwnerId };
+            var existingComment = new Comment { Id = commentId, PostId = postId, UserId = commentOwnerId };
 
             _mockCommentRepo.GetWithUserAsync(commentId, ct).Returns(existingComment);
             _mockCommentRepo.HasRepliesAsync(commentId, ct).Returns(false);
+            _mockCacheService.GetAsync<long?>(versionKey, ct).Returns((long?)1);
 
             _mockWebContext.UserId.Returns(currentUserId);
             _mockWebContext.IsAdmin.Returns(isAdmin);
@@ -433,6 +545,11 @@ namespace PostApiService.Tests.UnitTests.Services
 
             await _mockCommentRepo.Received(1).DeleteAsync(existingComment, ct);
             await _mockCommentRepo.Received(1).SaveChangesAsync(ct);
+            await _mockCacheService.Received(1).SetAsync(
+                versionKey,
+                2L,
+                CacheConstants.Ttl.CommentsVersion,
+                ct);
         }
 
         [Fact]
@@ -440,18 +557,22 @@ namespace PostApiService.Tests.UnitTests.Services
         {
             // Arrange
             const string userId = "3f2504e0-4f89-11d3-9a0c-0305e82c3302";
+            const int postId = 6;
             var commentId = 1;
             var ct = CancellationToken.None;
+            var versionKey = CacheConstants.CommentsVersion(postId);
 
             var existingComment = new Comment
             {
                 Id = commentId,
+                PostId = postId,
                 UserId = userId,
                 Content = "Original comment text"
             };
 
             _mockCommentRepo.GetWithUserAsync(commentId, ct).Returns(existingComment);
             _mockCommentRepo.HasRepliesAsync(commentId, ct).Returns(true);
+            _mockCacheService.GetAsync<long?>(versionKey, ct).Returns((long?)4);
 
             _mockWebContext.UserId.Returns(userId);
             _mockWebContext.IsAdmin.Returns(false);
@@ -465,6 +586,12 @@ namespace PostApiService.Tests.UnitTests.Services
 
             Assert.True(existingComment.IsDeleted);
             Assert.Equal(CommentM.Messages.DeletedCommentContent, existingComment.Content);
+
+            await _mockCacheService.Received(1).SetAsync(
+                versionKey,
+                5L,
+                CacheConstants.Ttl.CommentsVersion,
+                ct);
         }
 
         [Fact]
@@ -478,6 +605,7 @@ namespace PostApiService.Tests.UnitTests.Services
             var existingComment = new Comment
             {
                 Id = commentId,
+                PostId = 3,
                 UserId = userId,
                 IsDeleted = true,
                 Content = CommentM.Messages.DeletedCommentContent
@@ -495,6 +623,12 @@ namespace PostApiService.Tests.UnitTests.Services
             // Assert            
             Assert.True(result.IsSuccess);
             Assert.Equal(CommentM.Success.CommentDeletedSuccessfully, result.Message);
+
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<long>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
     }
 }

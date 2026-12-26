@@ -1,4 +1,5 @@
 ﻿using PostApiService.Helper;
+using PostApiService.Infrastructure.Constants;
 using PostApiService.Infrastructure.Services;
 using PostApiService.Interfaces;
 using PostApiService.Models.Dto.Response;
@@ -11,15 +12,32 @@ namespace PostApiService.Services
         private readonly ICommentRepository _commentRepository;
         private readonly IHtmlSanitizationService _sanitizer;
         private readonly IPostRepository _postRepository;
+        private readonly ICacheService _cacheService;
 
         public CommentService(ICommentRepository commentRepository,
             IHtmlSanitizationService sanitizer,
             IPostRepository postRepository,
+            ICacheService cacheService,
             IWebContext webContext) : base(webContext)
         {
             _commentRepository = commentRepository;
             _sanitizer = sanitizer;
             _postRepository = postRepository;
+            _cacheService = cacheService;
+        }
+
+        private async Task<long> GetCommentsVersionAsync(int postId, CancellationToken ct)
+        {
+            var versionKey = CacheConstants.CommentsVersion(postId);
+            var version = await _cacheService.GetAsync<long?>(versionKey, ct);
+            return version is > 0 ? version.Value : 1;
+        }
+
+        private async Task BumpCommentsVersionAsync(int postId, CancellationToken ct)
+        {
+            var versionKey = CacheConstants.CommentsVersion(postId);
+            var current = await GetCommentsVersionAsync(postId, ct);
+            await _cacheService.SetAsync(versionKey, current + 1, CacheConstants.Ttl.CommentsVersion, ct);
         }
 
         /// <summary>
@@ -37,6 +55,15 @@ namespace PostApiService.Services
                 return NotFound<CommentScrollResponse<CommentDto>>(
                     PostM.Errors.PostNotFound,
                     PostM.Errors.PostNotFoundCode);
+            }
+
+            var version = await GetCommentsVersionAsync(postId, ct);
+            var cacheKey = CacheConstants.CommentsByPost(postId, version, lastId, pageSize);
+
+            var cached = await _cacheService.GetAsync<CommentScrollResponse<CommentDto>>(cacheKey, ct);
+            if (cached is not null)
+            {
+                return Success(cached);
             }
 
             var parentQuery = _commentRepository.GetQueryByPostId(postId)
@@ -134,6 +161,8 @@ namespace PostApiService.Services
                 TotalCount: totalCount
             );
 
+            await _cacheService.SetAsync(cacheKey, response, CacheConstants.Ttl.CommentsByPost, ct);
+
             return Success(response);
         }
 
@@ -181,6 +210,8 @@ namespace PostApiService.Services
 
             await _commentRepository.AddAsync(comment, ct);
             await _commentRepository.SaveChangesAsync(ct);
+
+            await BumpCommentsVersionAsync(postId, ct);
 
             var commentDto = comment.ToCreatedDto(WebContext.UserName);
 
@@ -245,6 +276,8 @@ namespace PostApiService.Services
 
             await _commentRepository.SaveChangesAsync(ct);
 
+            await BumpCommentsVersionAsync(existingComment.PostId, ct);
+
             var commentDto = existingComment.ToUpdatedDto(authorName);
 
             return Success(commentDto, CommentM.Success.CommentUpdatedSuccessfully);
@@ -301,10 +334,12 @@ namespace PostApiService.Services
             }
             else
             {
-                await _commentRepository.DeleteAsync(existingComment, ct);
+                await _commentRepository.DeleteAsync(existingComment, ct);                
             }
 
             await _commentRepository.SaveChangesAsync(ct);
+
+            await BumpCommentsVersionAsync(existingComment.PostId, ct);
 
             return Success(existingComment.ToCommentDto(), CommentM.Success.CommentDeletedSuccessfully);
         }
