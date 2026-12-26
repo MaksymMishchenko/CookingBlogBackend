@@ -1,5 +1,4 @@
 ﻿using MockQueryable;
-using NSubstitute;
 using PostApiService.Infrastructure.Common;
 using PostApiService.Infrastructure.Constants;
 using PostApiService.Interfaces;
@@ -36,7 +35,7 @@ namespace PostApiService.Tests.UnitTests
         [InlineData(1, 2, 2, 5)]
         [InlineData(3, 2, 1, 5)]
         public async Task GetPostsPagedAsync_Pagination_ShouldReturnCorrectSubsets(
-            int page, int size, int expectedItemsCount, int totalInDb)
+    int page, int size, int expectedItemsCount, int totalInDb)
         {
             // Arrange
             var dto = new PublicPostQueryDto(
@@ -46,12 +45,15 @@ namespace PostApiService.Tests.UnitTests
                 PageSize: size
             );
 
+            var expectedKey = CacheConstants.PublicPostsPaged(null, page, size);
             var categories = TestDataHelper.GetCulinaryCategories();
 
             string[] authorIds = new[] { TestUserData.AdminId, TestUserData.ContributorId };
             var posts = TestDataHelper.GetPostsWithComments(totalInDb, categories, authorIds: authorIds, generateIds: true);
             var mockQuery = posts.AsQueryable().BuildMock();
 
+            _mockCacheService.GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>())
+                .Returns((PagedResult<PostListDto>?)null);
             _mockRepository.GetPublicFilteredPosts(null, true, null).Returns(mockQuery);
 
             // Act
@@ -70,6 +72,13 @@ namespace PostApiService.Tests.UnitTests
                 Assert.False(string.IsNullOrEmpty(item.PreviewImageUrl));
                 Assert.NotNull(item.PreviewImageAlt);
             });
+
+            await _mockCacheService.Received(1).GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                expectedKey,
+                Arg.Any<PagedResult<PostListDto>>(),
+                CacheConstants.Ttl.PublicPostsPaged,
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -102,6 +111,15 @@ namespace PostApiService.Tests.UnitTests
             var data = Assert.IsType<PagedSearchResult<SearchPostListDto>>(result.Value);
             Assert.Equal(SearchTerm, data.AppliedFilters.Search);
             Assert.All(data.Items, item => Assert.NotEmpty(item.SearchSnippet!));
+
+            await _mockCacheService.DidNotReceive().GetAsync<PagedResult<PostListDto>>(
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>());
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<PagedResult<PostListDto>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
@@ -118,8 +136,12 @@ namespace PostApiService.Tests.UnitTests
                 PageSize: 10
             );
 
+            var expectedKey = CacheConstants.PublicPostsPaged(CategorySlug, 1, 10);
+
             _mockCategoryService.GetNameBySlugAsync(CategorySlug, Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult<string?>(CategoryName));
+            _mockCacheService.GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>())
+                .Returns((PagedResult<PostListDto>?)null);
 
             var mockQuery = new List<Post>().AsQueryable().BuildMock();
             _mockRepository.GetPublicFilteredPosts(null, true, CategorySlug).Returns(mockQuery);
@@ -136,6 +158,53 @@ namespace PostApiService.Tests.UnitTests
 
             Assert.True(result.IsSuccess);
             await _mockCategoryService.Received(1).GetNameBySlugAsync(CategorySlug, Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>());
+            await _mockCacheService.Received(1).SetAsync(
+                expectedKey,
+                Arg.Any<PagedResult<PostListDto>>(),
+                CacheConstants.Ttl.PublicPostsPaged,
+                Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task GetPostsPagedAsync_ShouldReturnCachedResult_WhenCacheHit()
+        {
+            // Arrange
+            var dto = new PublicPostQueryDto(
+                SearchTerm: null,
+                CategorySlug: "  Cooking ",
+                PageNumber: 1,
+                PageSize: 10
+            );
+            var expectedKey = CacheConstants.PublicPostsPaged("cooking", 1, 10);
+            var cachedResult = new PagedResult<PostListDto>(
+                Items: Array.Empty<PostListDto>(),
+                AppliedFilters: new AppliedFiltersDto(null, "Cooking"),
+                TotalCount: 0,
+                PageNumber: 1,
+                PageSize: 10
+            );
+
+            _mockCacheService.GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>())
+                .Returns(cachedResult);
+
+            // Act
+            var result = await _postService.GetPostsPagedAsync(dto);
+
+            // Assert
+            Assert.True(result.IsSuccess);
+            Assert.Same(cachedResult, result.Value);
+
+            await _mockCacheService.Received(1).GetAsync<PagedResult<PostListDto>>(expectedKey, Arg.Any<CancellationToken>());
+            _mockRepository.DidNotReceive().GetPublicFilteredPosts(
+                Arg.Any<string?>(),
+                Arg.Any<bool>(),
+                Arg.Any<string?>());
+            await _mockCacheService.DidNotReceive().SetAsync(
+                Arg.Any<string>(),
+                Arg.Any<PagedResult<PostListDto>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>());
         }
 
         [Fact]
