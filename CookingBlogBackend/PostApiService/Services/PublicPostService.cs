@@ -111,7 +111,7 @@ namespace PostApiService.Services
         /// or SearchPostListDto with snippets/descriptions (for search page).
         /// </summary>
         // TODO: Refactor to unify PostListDto and SearchPostListDto to avoid 'object' return type and branching logic.
-        // See: https://github.com/MaksymMishchenko/CookingBlogBackend/issues/49
+        // See: https://github.com/MaksymMishchenko/CookingBlogBackend/issues/49        
         public async Task<Result<object>> GetPostsPagedAsync(PublicPostQueryDto postQuery, CancellationToken ct = default)
         {
             string? categoryName = null;
@@ -131,9 +131,25 @@ namespace PostApiService.Services
                 CategoryName: categoryName
             );
 
+            var isSearch = !string.IsNullOrWhiteSpace(postQuery.SearchTerm) || postQuery.IsSearchMode;
+
+            if (!isSearch)
+            {
+                var cacheKey = CacheConstants.PublicPostsPaged(
+                    postQuery.CategorySlug,
+                    postQuery.PageNumber,
+                    postQuery.PageSize);
+
+                var cached = await _cacheService.GetAsync<PagedResult<PostListDto>>(cacheKey, ct);
+                if (cached is not null)
+                {
+                    return Success<object>(cached);
+                }
+            }
+
             var query = _postRepository.GetPublicFilteredPosts(postQuery.SearchTerm, onlyActive: true, postQuery.CategorySlug);
 
-            if (!string.IsNullOrWhiteSpace(postQuery.SearchTerm) || postQuery.IsSearchMode)
+            if (isSearch)
             {
                 var searchResult = await GetPostsWithSnippetsAsync(
                     query,
@@ -153,6 +169,13 @@ namespace PostApiService.Services
                 postQuery.PageSize,
                 PostMappingExtensions.ToDtoExpression,
                 ct);
+
+            var keyToSave = CacheConstants.PublicPostsPaged(
+                postQuery.CategorySlug,
+                postQuery.PageNumber,
+                postQuery.PageSize);
+
+            await _cacheService.SetAsync(keyToSave, result, CacheConstants.Ttl.PublicPostsPaged, ct);
 
             return Success<object>(result);
         }
