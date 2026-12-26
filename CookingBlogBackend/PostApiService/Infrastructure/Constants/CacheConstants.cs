@@ -1,4 +1,4 @@
-﻿namespace PostApiService.Infrastructure.Constants
+namespace PostApiService.Infrastructure.Constants
 {
     public static class CacheConstants
     {
