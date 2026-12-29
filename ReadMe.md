@@ -12,12 +12,14 @@ This repository contains the backend for the CookingBlog project, built with C#.
 * **Unified Database**: Integrated Identity and Application contexts into a single PostgreSQL database for streamlined data management.
 * **Postman Collection**: Automated API testing scripts with environment variable synchronization.
 * **Logging**: Structured logging with Serilog (Console and File sinks).
+* **Distributed Caching**: Redis-backed caching (`IDistributedCache`) with invalidation and versioning for categories, posts, and comments.
 
 ## Technologies Used
 ### Core Backend
 * **Framework:** .NET 8 (ASP.NET Core)
 * **ORM:** Entity Framework Core 8.0
 * **Database:** PostgreSQL
+* **Caching:** Redis (`Microsoft.Extensions.Caching.StackExchangeRedis`)
 * **API Documentation:** Swagger / OpenAPI
 
 ## DevOps & Deployment
@@ -169,7 +171,6 @@ reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:"cov
 * **Test Data Generation**: Bogus library is used for generating realistic test data.
 
 ## Roadmap / To-Do
-* **Redis**: Implement caching for popular posts to improve performance.
 * **Token Refresh Mechanism**: Implement secure JWT refresh token rotation (storing refresh tokens in HttpOnly cookies, handling 401 interceptor retries automatically without forcing the user to log in again).
 
 ## Contact
